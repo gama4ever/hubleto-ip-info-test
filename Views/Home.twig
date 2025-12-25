@@ -1,0 +1,291 @@
+<h1 class="app-main-title">ipInfoTest</h1>
+{# Uncomment this to see how translations work: <h1 class="app-main-title">{{ appName }}</h1> #}
+
+
+
+{# DO NOT DELETE FOLLOWING LINE, OR `php hubleto` WILL NOT GENERATE CODE HERE #}
+{# @hubleto-cli:buttons #}
+
+<div class="w-full">
+  <div class="card">
+    <div class="card-header">
+      Lookup IP
+    </div>
+    <div class="card-body">
+      <div class="mb-2">
+        <input id="ipInput" class="form-control" placeholder="Enter IP address (e.g. 8.8.8.8)" />
+      </div>
+      <div class="mb-2">
+        <button id="btnLookup" class="btn btn-primary">Lookup</button>
+        <button id="btnSave" class="btn btn-success" disabled>Save IP</button>
+      </div>
+      <div class="mt-3">
+        <div id="ipMessage" style="display:none;margin-bottom:8px;"></div>
+        <div id="ipResult" style="white-space:pre-wrap;background:#f8f8f8;padding:8px;border-radius:4px;max-height:300px;overflow:auto;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr />
+
+<div class="grid md:grid-cols-2 gap-2 mb-2">
+  <div class="card">
+    <div class="card-header">Statistics</div>
+    <div class="card-body">
+      <div class="flex items-center gap-2 mb-2">
+        <button id="btnRefreshStats" class="btn btn-transparent btn-small">Refresh</button>
+        <div id="statsTotal" class="text-sm text-gray-600">&nbsp;</div>
+      </div>
+      <div style="max-height:260px;overflow:auto;">
+        <table id="ipStats" class="table table-striped w-full" style="text-align:left">
+          <thead>
+            <tr>
+              <th>Timezone</th>
+              <th style="width:8rem">Count</th>
+              <th style="width:10rem">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td colspan="3">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">Saved IPs</div>
+    <div class="card-body">
+      <table class="table table-striped w-full" style="text-align:left">
+        <thead>
+          <tr>
+            <th>IP</th>
+            <th>Country</th>
+            <th>City</th>
+            <th>ISP</th>
+            <th>Timezone</th>
+            <th>Created</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ip in viewParams.savedIps %}
+            <tr>
+              <td>{{ ip.ip }}</td>
+              <td>{{ ip.country }}</td>
+              <td>{{ ip.city }}</td>
+              <td>{{ ip.isp }}</td>
+              <td>{{ ip.timezone }}</td>
+              <td>{{ ip.created_at }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6">No saved IPs</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const btnRefreshStats = document.getElementById('btnRefreshStats');
+  const statsTable = document.getElementById('ipStats');
+  const statsTotal = document.getElementById('statsTotal');
+
+  function escapeHtml(s) {
+    if (s === null || s === undefined) return 'N/A';
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function formatNumber(n) {
+    return (n ?? 0).toString();
+  }
+
+  function loadStats() {
+    btnRefreshStats.disabled = true;
+    fetch('ipinfotest/api/stats')
+      .then(r => r.json())
+      .then(j => {
+        btnRefreshStats.disabled = false;
+        if (j.status === 'ok' && j.data) {
+          const rows = j.data;
+          let html = '';
+          let total = 0;
+          for (let i=0;i<rows.length;i++) {
+            total += Number(rows[i].cnt ?? 0);
+          }
+
+          // sort by count desc
+          rows.sort((a,b) => Number(b.cnt ?? 0) - Number(a.cnt ?? 0));
+
+          for (let i=0;i<rows.length;i++) {
+            const r = rows[i];
+            const cnt = Number(r.cnt ?? 0);
+            const pct = total > 0 ? (cnt / total * 100) : 0;
+            const pctText = pct.toFixed(1) + '%';
+            const barWidth = Math.max(1, Math.round(pct)); // ensure visible bar for small values
+
+            html += '<tr>' +
+                    '<td style="width:60%">' + escapeHtml(r.timezone) + '</td>' +
+                    '<td style="width:20%" class="font-semibold">' + formatNumber(cnt) + '</td>' +
+                    '<td style="width:20%">' + pctText + '</td>' +
+                    '</tr>';
+          }
+          if (html === '') html = '<tr><td colspan="3">No data</td></tr>';
+          statsTable.querySelector('tbody').innerHTML = html;
+          statsTotal.textContent = 'Total saved IPs: ' + total;
+        } else {
+          statsTable.querySelector('tbody').innerHTML = '<tr><td colspan="3">Error loading stats</td></tr>';
+          statsTotal.textContent = '';
+        }
+      })
+      .catch(e => {
+        btnRefreshStats.disabled = false;
+        statsTable.querySelector('tbody').innerHTML = '<tr><td colspan="3">Error loading stats</td></tr>';
+        statsTotal.textContent = '';
+        console.error('Failed to load stats', e);
+      });
+  }
+
+  btnRefreshStats.addEventListener('click', loadStats);
+  // load on page ready
+  loadStats();
+})();
+</script>
+
+<script>
+(function(){
+  const ipInput = document.getElementById('ipInput');
+  const btnLookup = document.getElementById('btnLookup');
+  const btnSave = document.getElementById('btnSave');
+  const ipResult = document.getElementById('ipResult');
+  const ipMessage = document.getElementById('ipMessage');
+  let lastData = null;
+
+  function showMessage(html, type = 'info') {
+    ipMessage.style.display = 'block';
+    ipMessage.innerHTML = '<div class="alert alert-' + type + '">' + html + '</div>';
+  }
+  function clearMessage() {
+    ipMessage.style.display = 'none';
+    ipMessage.innerHTML = '';
+  }
+
+  function renderIpInfo(d) {
+    if (!d) return '<div class="alert alert-warning">No data</div>';
+
+    function esc(s) {
+      if (s === null || s === undefined) return 'N/A';
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    const ip = esc(d.ip ?? 'N/A');
+    const country = esc(d.country ?? 'N/A');
+    const city = esc(d.city ?? 'N/A');
+    const isp = esc(d.isp ?? (d.organization ?? 'N/A'));
+    const timezone = esc(d.timezone ?? 'N/A');
+
+    const continent = esc(d.continent ?? 'N/A');
+    const region = esc(d.region ?? 'N/A');
+    const currency = esc(d.currency ?? 'N/A');
+    const organization = esc(d.organization ?? 'N/A');
+    const asn = esc(d.asn ?? 'N/A');
+    const latlon = (d.lat !== undefined && d.lon !== undefined) ? esc(d.lat + ', ' + d.lon) : 'N/A';
+    const mobile = (d.mobile) ? 'Yes' : 'No';
+    const proxy = (d.proxy) ? 'Yes' : 'No';
+
+    return `
+  <div class="gap-4 w-full flex">
+    <div class="card w-1/2">
+      <div class="card-header">IP Information</div>
+      <div class="card-body">
+        <table class="table-auto w-full text-sm">
+          <tr><td><b>IP Address:</b></td><td>${ip}</td></tr>
+          <tr><td><b>Country:</b></td><td>${country}</td></tr>
+          <tr><td><b>City:</b></td><td>${city}</td></tr>
+          <tr><td><b>ISP:</b></td><td>${isp}</td></tr>
+          <tr><td><b>Timezone:</b></td><td>${timezone}</td></tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="card w-1/2">
+      <div class="card-header">Additional Details</div>
+      <div class="card-body">
+        <table class="table-auto w-full text-sm">
+          <tr><td><b>Continent:</b></td><td>${continent}</td></tr>
+          <tr><td><b>Region:</b></td><td>${region}</td></tr>
+          <tr><td><b>Currency:</b></td><td>${currency}</td></tr>
+          <tr><td><b>Organization:</b></td><td>${organization}</td></tr>
+          <tr><td><b>ASN:</b></td><td>${asn}</td></tr>
+          <tr><td><b>Latitude/Longitude:</b></td><td>${latlon}</td></tr>
+          <tr><td><b>Mobile Connection:</b></td><td>${mobile}</td></tr>
+          <tr><td><b>Proxy:</b></td><td>${proxy}</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+`;
+  }
+
+  btnLookup.addEventListener('click', function(){
+    clearMessage();
+    const ip = ipInput.value.trim();
+    if (!ip) { showMessage('Please enter an IP address.', 'warning'); ipResult.textContent = ''; return; }
+    ipResult.textContent = 'Fetching...';
+    fetch('ipinfotest/api/ip-info?ip=' + encodeURIComponent(ip))
+      .then(r => r.json())
+      .then(j => {
+        if ((j.status && j.status === 'ok') || j.data) {
+          lastData = j.data ?? j.data;
+          ipResult.innerHTML = renderIpInfo(lastData);
+          btnSave.disabled = false;
+        } else if (j.status && j.status === 'error') {
+          showMessage('<b>Error:</b> ' + (j.message ?? 'Unknown error') + ' (code: ' + (j.code ?? 'N/A') + ')', 'danger');
+          ipResult.textContent = JSON.stringify(j, null, 2);
+          btnSave.disabled = true;
+        } else {
+          showMessage('Unexpected response from server.', 'danger');
+          ipResult.textContent = JSON.stringify(j, null, 2);
+          btnSave.disabled = true;
+        }
+      })
+      .catch(e => { ipResult.textContent = 'Error: ' + e; btnSave.disabled = true; showMessage('Error fetching IP: ' + e, 'danger'); });
+  });
+
+  btnSave.addEventListener('click', function(){
+    clearMessage();
+    const ip = ipInput.value.trim();
+    if (!ip) return;
+    btnSave.disabled = true;
+    fetch('ipinfotest/api/save-ip?ip=' + encodeURIComponent(ip))
+      .then(r => r.json())
+      .then(j => {
+        if (j.status === 'ok') {
+          showMessage('IP saved successfully.', 'success');
+          ipResult.textContent = 'Saved: ' + JSON.stringify(j.saved, null, 2);
+          setTimeout(() => { window.location.reload(); }, 700);
+        } else if (j.status === 'exists') {
+          showMessage('IP already saved.', 'warning');
+          ipResult.textContent = 'Already saved: ' + JSON.stringify(j.saved, null, 2);
+          btnSave.disabled = true;
+        } else {
+          showMessage('Unexpected response from server.', 'danger');
+          ipResult.textContent = JSON.stringify(j, null, 2);
+        }
+      })
+      .catch(e => { ipResult.textContent = 'Error saving: ' + e; showMessage('Error saving IP: ' + e, 'danger'); });
+  });
+})();
+</script>
